@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>もぐもぐブロック崩し</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #f0f0f0;
+            overflow: hidden;
+            font-family: 'M PLUS Rounded 1c', 'Hiragino Maru Gothic ProN', sans-serif;
+            touch-action: none;
+            /* Important for pointer events */
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #gameCanvas {
+            display: block;
+            margin: 0 auto;
+            background-color: #fff;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .overlay {
+            background: rgba(255, 255, 255, 0.95);
+            padding: 30px;
+            border-radius: 20px;
+            text-align: center;
+            pointer-events: auto;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+            max-width: 85%;
+            display: none;
+            border: 4px solid #ffb7b2;
+        }
+
+        .overlay.active {
+            display: block;
+            animation: popIn 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        @keyframes popIn {
+            from {
+                transform: scale(0.8);
+                opacity: 0;
+            }
+
+            to {
+                transform: scale(1);
+                opacity: 1;
+            }
+        }
+
+        h1 {
+            color: #ff8e8e;
+            margin: 0 0 15px 0;
+            font-size: 28px;
+            text-shadow: 2px 2px 0px #fff;
+        }
+
+        p {
+            color: #666;
+            margin-bottom: 25px;
+            line-height: 1.5;
+        }
+
+        button {
+            background: #ff8e8e;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            border-radius: 50px;
+            font-size: 20px;
+            font-weight: bold;
+            cursor: pointer;
+            margin: 10px;
+            box-shadow: 0 4px 0 #e57373;
+            transition: transform 0.1s, box-shadow 0.1s;
+            font-family: inherit;
+            pointer-events: auto;
+            /* Ensure clickable */
+        }
+
+        button:active {
+            transform: translateY(4px);
+            box-shadow: 0 0 0 #e57373;
+        }
+
+        .upgrade-btn {
+            display: block;
+            width: 100%;
+            margin: 10px 0;
+            padding: 12px;
+            text-align: left;
+            font-size: 16px;
+            border-radius: 12px;
+            box-shadow: 0 3px 0 rgba(0, 0, 0, 0.1);
+        }
+
+        .upgrade-btn strong {
+            display: block;
+            font-size: 18px;
+            margin-bottom: 4px;
+        }
+
+        #debug-info {
+            position: absolute;
+            top: 5px;
+            left: 5px;
+            font-size: 10px;
+            color: #aaa;
+            z-index: 100;
+            pointer-events: none;
+            background: rgba(255, 255, 255, 0.8);
+            padding: 2px 5px;
+        }
+
+        #score-display,
+        #level-display {
+            position: absolute;
+            top: 10px;
+            font-size: 20px;
+            font-weight: bold;
+            color: #555;
+            z-index: 5;
+            text-shadow: 2px 2px 0 #fff;
+        }
+
+        #score-display {
+            left: 20px;
+        }
+
+        #level-display {
+            right: 20px;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div id="debug-info">Status: INIT</div>
+    <canvas id="gameCanvas"></canvas>
+    <div id="score-display">Score: 0</div>
+    <div id="level-display">Lv: 1</div>
+
+    <div id="ui-layer">
+        <!-- Title Screen -->
+        <div id="title-screen" class="overlay active">
+            <h1>もぐもぐ<br>ブロック崩し</h1>
+            <p>かわいいボールで<br>お料理を食べ尽くそう！</p>
+            <button id="startBtn">ゲームスタート</button>
+        </div>
+
+        <!-- Level Up Screen -->
+        <div id="levelup-screen" class="overlay">
+            <h1>レベルアップ！</h1>
+            <p>強化を選んでね</p>
+            <div id="upgrade-options"></div>
+        </div>
+
+        <!-- Game Over Screen -->
+        <div id="gameover-screen" class="overlay">
+            <h1>ごちそうさま！</h1>
+            <p>お腹いっぱいになったよ</p>
+            <h2 id="final-score">Score: 0</h2>
+            <button id="retryBtn">おかわり！</button>
+        </div>
+
+        <!-- Victory Screen -->
+        <div id="victory-screen" class="overlay">
+            <h1>完食！</h1>
+            <p>全部食べちゃった！<br>すごい！</p>
+            <h2 id="victory-score">Score: 0</h2>
+            <button id="victoryRetryBtn">もう一度食べる</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Polyfill for roundRect
+         */
+        if (!CanvasRenderingContext2D.prototype.roundRect) {
+            CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+                if (w < 2 * r) r = w / 2;
+                if (h < 2 * r) r = h / 2;
+                this.beginPath();
+                this.moveTo(x + r, y);
+                this.arcTo(x + w, y, x + w, y + h, r);
+                this.arcTo(x + w, y + h, x, y + h, r);
+                this.arcTo(x, y + h, x, y, r);
+                this.arcTo(x, y, x + w, y, r);
+                this.closePath();
+                return this;
+            };
+        }
+
+        // --- Configuration ---
+        const COLORS = {
+            bg: '#fff5f5',
+            plate: '#ffffff',
+            plateBorder: '#eeeeee',
+            paddle: '#ff8a80',
+            ball: '#ffccbc',
+            omelette: '#fff59d',
+            ketchup: '#ef5350',
+            steak: '#8d6e63',
+            grillMark: '#5d4037',
+            shrimp: '#ffab91',
+            broccoli: '#a5d6a7',
+            beam: '#fff176'
+        };
+
+        const UPGRADES = [
+            { id: 'multiball', name: '別腹 (ボール追加)', desc: 'ボールが1つ増えるよ！', color: '#8ec5ff' },
+            { id: 'sizeup', name: '一口ちょうだい (巨大化)', desc: 'ボールが大きくなるよ！', color: '#ffcc8e' },
+            { id: 'powerup', name: '早食い (速度UP)', desc: 'ボールが速くなるよ！', color: '#ff8e8e' },
+            { id: 'paddleup', name: 'お行儀 (パドル拡張)', desc: 'パドルが広くなるよ！', color: '#9eff8e' },
+            { id: 'beam', name: '味変ビーム', desc: 'ビームが出るようになるよ！', color: '#d1c4e9' }
+        ];
+
+        // --- Classes ---
+        class Vector {
+            constructor(x, y) { this.x = x; this.y = y; }
+        }
+
+        class Ball {
+            constructor(x, y, r) {
+                this.pos = new Vector(x, y);
+                this.vel = new Vector(0, 0);
+                this.radius = r;
+                this.speed = 6; // Slightly faster base speed
+                this.active = true;
+                this.power = 1;
+                this.face = "(๑´ڡ`๑)";
+            }
+
+            update(width, height) {
+                if (!this.active) return;
+                this.pos.x += this.vel.x;
+                this.pos.y += this.vel.y;
+
+                // Walls
+                if (this.pos.x < this.radius) { this.pos.x = this.radius; this.vel.x *= -1; }
+                if (this.pos.x > width - this.radius) { this.pos.x = width - this.radius; this.vel.x *= -1; }
+                if (this.pos.y < this.radius) { this.pos.y = this.radius; this.vel.y *= -1; }
+
+                // Floor
+                if (this.pos.y > height + this.radius) {
+                    this.active = false;
+                }
+            }
+
+            draw(ctx) {
+                if (!this.active) return;
+                ctx.beginPath();
+                ctx.arc(this.pos.x, this.pos.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = COLORS.ball;
+                ctx.fill();
+                ctx.strokeStyle = '#ffab91';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+
+                // Face
+                ctx.fillStyle = '#bf360c';
+                ctx.font = `bold ${Math.max(10, this.radius)}px sans-serif`;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(this.face, this.pos.x, this.pos.y + 1);
+            }
+        }
+
+        class Paddle {
+            constructor(gameW, gameH) {
+                this.width = 100;
+                this.height = 20;
+                this.pos = new Vector(gameW / 2, gameH - 80);
+                this.hasBeam = false;
+                this.beamTimer = 0;
+            }
+
+            update(gameW, targetX) {
+                // Smooth movement towards targetX
+                if (targetX !== null) {
+                    this.pos.x += (targetX - this.pos.x) * 0.2;
+                }
+
+                // Clamp
+                if (this.pos.x < this.width / 2) this.pos.x = this.width / 2;
+                if (this.pos.x > gameW - this.width / 2) this.pos.x = gameW - this.width / 2;
+            }
+
+            draw(ctx) {
+                ctx.fillStyle = COLORS.paddle;
+                ctx.beginPath();
+                ctx.roundRect(this.pos.x - this.width / 2, this.pos.y - this.height / 2, this.width, this.height, 10);
+                ctx.fill();
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 2;
+                ctx.stroke();
+            }
+        }
+
+        class Block {
+            constructor(x, y, w, h, type) {
+                this.pos = new Vector(x, y);
+                this.width = w;
+                this.height = h;
+                this.type = type;
+                this.active = true;
+                this.hp = (type === 'steak') ? 2 : 1;
+                this.maxHp = this.hp;
+            }
+
+            draw(ctx) {
+                if (!this.active) return;
+
+                let color = COLORS[this.type] || '#ccc';
+                ctx.fillStyle = color;
+
+                if (this.type === 'omelette' || this.type === 'shrimp') {
+                    ctx.beginPath();
+                    ctx.roundRect(this.pos.x, this.pos.y, this.width, this.height, 6);
+                    ctx.fill();
+                } else if (this.type === 'broccoli') {
+                    ctx.beginPath();
+                    ctx.arc(this.pos.x + this.width / 2, this.pos.y + this.height / 2, this.width / 2, 0, Math.PI * 2);
+                    ctx.fill();
+                } else {
+                    // Steak / Default
+                    ctx.fillRect(this.pos.x, this.pos.y, this.width, this.height);
+                    if (this.type === 'steak') {
+                        ctx.fillStyle = COLORS.grillMark;
+                        ctx.fillRect(this.pos.x + this.width * 0.3, this.pos.y, this.width * 0.1, this.height);
+                        ctx.fillRect(this.pos.x + this.width * 0.6, this.pos.y, this.width * 0.1, this.height);
+                    }
+                }
+
+                // Damage overlay
+                if (this.hp < this.maxHp) {
+                    ctx.fillStyle = 'rgba(255,255,255,0.4)';
+                    ctx.fillRect(this.pos.x, this.pos.y, this.width, this.height);
+                }
+            }
+        }
+
+        class Bullet {
+            constructor(x, y) {
+                this.pos = new Vector(x, y);
+                this.active = true;
+            }
+            update() {
+                this.pos.y -= 10;
+                if (this.pos.y < 0) this.active = false;
+            }
+            draw(ctx) {
+                ctx.fillStyle = COLORS.beam;
+                ctx.beginPath();
+                ctx.arc(this.pos.x, this.pos.y, 5, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        class Particle {
+            constructor(x, y, color) {
+                this.pos = new Vector(x, y);
+                this.vel = new Vector((Math.random() - 0.5) * 5, (Math.random() - 0.5) * 5);
+                this.life = 1.0;
+                this.color = color;
+            }
+            update() {
+                this.pos.x += this.vel.x;
+                this.pos.y += this.vel.y;
+                this.life -= 0.05;
+            }
+            draw(ctx) {
+                ctx.globalAlpha = Math.max(0, this.life);
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.pos.x, this.pos.y, 4, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        // --- Main Game Engine ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const debugEl = document.getElementById('debug-info');
+
+        let game = {
+            state: 'INIT', // INIT, PLAY, LEVELUP, GAMEOVER, VICTORY
+            width: 0,
+            height: 0,
+            score: 0,
+            level: 1,
+            xp: 0,
+            xpNext: 100,
+            stage: 1,
+            paddle: null,
+            balls: [],
+            blocks: [],
+            bullets: [],
+            particles: [],
+            inputX: null,
+            animationId: null
+        };
+
+        function resize() {
+            game.width = window.innerWidth;
+            game.height = window.innerHeight;
+            canvas.width = game.width;
+            canvas.height = game.height;
+            if (game.paddle) game.paddle.pos.y = game.height - 80;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Input Handling (Pointer Events) ---
+        canvas.addEventListener('pointermove', (e) => {
+            e.preventDefault();
+            game.inputX = e.clientX;
+        });
+        canvas.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            game.inputX = e.clientX;
+        });
+
+        // --- Game Logic ---
+
+        function initGame() {
+            game.score = 0;
+            game.level = 1;
+            game.xp = 0;
+            game.xpNext = 100;
+            game.stage = 1;
+            game.paddle = new Paddle(game.width, game.height);
+            game.balls = [];
+            game.bullets = [];
+            game.particles = [];
+
+            spawnBall();
+            loadStage(1);
+
+            updateUI();
+        }
+
+        function spawnBall() {
+            const b = new Ball(game.width / 2, game.height / 2 + 50, 12);
+            // Random launch angle upwards
+            const angle = -Math.PI / 2 + (Math.random() - 0.5);
+            b.vel.x = Math.cos(angle) * b.speed;
+            b.vel.y = Math.sin(angle) * b.speed;
+            game.balls.push(b);
+        }
+
+        function loadStage(n) {
+            game.blocks = [];
+            game.stage = n;
+
+            const cols = Math.floor(game.width / 40);
+            const blockW = (game.width - 40) / cols;
+            const blockH = 25;
+            const offX = 20;
+            const offY = 80;
+
+            if (n === 1) { // Omelette
+                for (let r = 0; r < 6; r++) {
+                    for (let c = 0; c < cols; c++) {
+                        if (r === 0 && (c < 2 || c > cols - 3)) continue;
+                        let type = 'omelette';
+                        if (r === 2 && c > cols / 2 - 2 && c < cols / 2 + 2) type = 'ketchup';
+                        game.blocks.push(new Block(offX + c * blockW, offY + r * blockH, blockW - 2, blockH - 2, type));
+                    }
+                }
+            } else if (n === 2) { // Steak
+                for (let r = 0; r < 8; r++) {
+                    for (let c = 1; c < cols - 1; c++) {
+                        game.blocks.push(new Block(offX + c * blockW, offY + r * blockH, blockW - 2, blockH - 2, 'steak'));
+                    }
+                }
+            } else { // Mix
+                for (let r = 0; r < 5; r++) {
+                    for (let c = 0; c < cols; c++) {
+                        let type = 'steak';
+                        if (c > cols / 2) type = 'shrimp';
+                        if (r > 2 && c > cols / 3 && c < cols * 2 / 3) type = 'broccoli';
+                        game.blocks.push(new Block(offX + c * blockW, offY + r * blockH, blockW - 2, blockH - 2, type));
+                    }
+                }
+            }
+        }
+
+        function update() {
+            if (game.state !== 'PLAY') return;
+
+            // Paddle
+            game.paddle.update(game.width, game.inputX);
+
+            // Beam
+            if (game.paddle.hasBeam) {
+                game.paddle.beamTimer++;
+                if (game.paddle.beamTimer > 50) {
+                    game.bullets.push(new Bullet(game.paddle.pos.x, game.paddle.pos.y));
+                    game.paddle.beamTimer = 0;
+                }
+            }
+
+            // Bullets
+            game.bullets.forEach(b => b.update());
+            game.bullets = game.bullets.filter(b => b.active);
+
+            // Check Bullet Collisions
+            game.bullets.forEach(b => {
+                if (!b.active) return;
+                for (let blk of game.blocks) {
+                    if (!blk.active) continue;
+                    if (b.pos.x > blk.pos.x && b.pos.x < blk.pos.x + blk.width &&
+                        b.pos.y > blk.pos.y && b.pos.y < blk.pos.y + blk.height) {
+                        b.active = false;
+                        damageBlock(blk);
+                        break;
+                    }
+                }
+            });
+
+            // Particles
+            game.particles.forEach(p => p.update());
+            game.particles = game.particles.filter(p => p.life > 0);
+
+            // Balls
+            let activeBalls = 0;
+            game.balls.forEach(b => {
+                if (!b.active) return;
+                activeBalls++;
+                b.update(game.width, game.height);
+
+                // Paddle Collision
+                if (circleRectCollide(b, game.paddle)) {
+                    b.vel.y = -Math.abs(b.vel.y);
+                    // Add English (spin)
+                    let hitPos = (b.pos.x - game.paddle.pos.x) / (game.paddle.width / 2);
+                    b.vel.x += hitPos * 2;
+                    // Normalize speed
+                    let speed = Math.sqrt(b.vel.x ** 2 + b.vel.y ** 2);
+                    b.vel.x = (b.vel.x / speed) * b.speed;
+                    b.vel.y = (b.vel.y / speed) * b.speed;
+
+                    b.pos.y = game.paddle.pos.y - game.paddle.height / 2 - b.radius - 1;
+                }
+
+                // Block Collision
+                for (let blk of game.blocks) {
+                    if (!blk.active) continue;
+                    if (circleRectCollide(b, blk)) {
+                        damageBlock(blk);
+
+                        // Bounce
+                        if (b.power === 1 || blk.hp > 0) {
+                            // Simple bounce logic: check overlap
+                            let testX = b.pos.x;
+                            let testY = b.pos.y;
+                            if (b.pos.x < blk.pos.x) testX = blk.pos.x;
+                            else if (b.pos.x > blk.pos.x + blk.width) testX = blk.pos.x + blk.width;
+                            if (b.pos.y < blk.pos.y) testY = blk.pos.y;
+                            else if (b.pos.y > blk.pos.y + blk.height) testY = blk.pos.y + blk.height;
+
+                            if (Math.abs(b.pos.x - testX) > Math.abs(b.pos.y - testY)) {
+                                b.vel.x *= -1;
+                            } else {
+                                b.vel.y *= -1;
+                            }
+                        }
+                    }
+                }
+            });
+
+            if (activeBalls === 0 && game.balls.length > 0) {
+                changeState('GAMEOVER');
+            }
+
+            if (game.blocks.every(b => !b.active)) {
+                if (game.stage < 3) {
+                    loadStage(game.stage + 1);
+                    game.balls.forEach(b => {
+                        b.pos.x = game.width / 2;
+                        b.pos.y = game.height / 2;
+                        b.vel.y = -Math.abs(b.vel.y);
+                    });
+                } else {
+                    changeState('VICTORY');
+                }
+            }
+        }
+
+        function damageBlock(blk) {
+            blk.hp--;
+            if (blk.hp <= 0) {
+                blk.active = false;
+                game.xp += 10;
+                game.score += 100;
+                spawnParticles(blk.pos.x + blk.width / 2, blk.pos.y + blk.height / 2, COLORS[blk.type]);
+
+                if (game.xp >= game.xpNext) {
+                    game.xp = 0;
+                    game.xpNext = Math.floor(game.xpNext * 1.5);
+                    game.level++;
+                    changeState('LEVELUP');
+                }
+                updateUI();
+            } else {
+                spawnParticles(blk.pos.x + blk.width / 2, blk.pos.y + blk.height / 2, '#fff');
+            }
+        }
+
+        function spawnParticles(x, y, c) {
+            for (let i = 0; i < 6; i++) game.particles.push(new Particle(x, y, c));
+        }
+
+        function circleRectCollide(circle, rect) {
+            // Rect center
+            let rx = rect.pos.x;
+            let ry = rect.pos.y;
+            // If rect is defined by top-left (Block), adjust
+            if (rect.width && rect.pos.x === rect.pos.x) { // It's a block or paddle
+                // Paddle is center-based, Block is top-left based?
+                // My Block class is top-left based. Paddle is center based.
+                // Let's standardize collision check.
+
+                let rLeft, rRight, rTop, rBottom;
+
+                if (rect instanceof Paddle) {
+                    rLeft = rect.pos.x - rect.width / 2;
+                    rRight = rect.pos.x + rect.width / 2;
+                    rTop = rect.pos.y - rect.height / 2;
+                    rBottom = rect.pos.y + rect.height / 2;
+                } else {
+                    rLeft = rect.pos.x;
+                    rRight = rect.pos.x + rect.width;
+                    rTop = rect.pos.y;
+                    rBottom = rect.pos.y + rect.height;
+                }
+
+                let testX = circle.pos.x;
+                let testY = circle.pos.y;
+
+                if (circle.pos.x < rLeft) testX = rLeft;
+                else if (circle.pos.x > rRight) testX = rRight;
+
+                if (circle.pos.y < rTop) testY = rTop;
+                else if (circle.pos.y > rBottom) testY = rBottom;
+
+                let distX = circle.pos.x - testX;
+                let distY = circle.pos.y - testY;
+
+                return (distX * distX + distY * distY) <= (circle.radius * circle.radius);
+            }
+            return false;
+        }
+
+        function draw() {
+            // Clear
+            ctx.fillStyle = COLORS.bg;
+            ctx.fillRect(0, 0, game.width, game.height);
+
+            // Plate
+            ctx.beginPath();
+            ctx.arc(game.width / 2, game.height / 2, Math.min(game.width, game.height) * 0.45, 0, Math.PI * 2);
+            ctx.fillStyle = COLORS.plate;
+            ctx.fill();
+            ctx.strokeStyle = COLORS.plateBorder;
+            ctx.lineWidth = 8;
+            ctx.stroke();
+
+            if (game.state === 'PLAY' || game.state === 'LEVELUP') {
+                if (game.paddle) game.paddle.draw(ctx);
+                game.blocks.forEach(b => b.draw(ctx));
+                game.balls.forEach(b => b.draw(ctx));
+                game.bullets.forEach(b => b.draw(ctx));
+                game.particles.forEach(p => p.draw(ctx));
+            }
+        }
+
+        function loop() {
+            if (game.state === 'PLAY') {
+                update();
+            }
+            draw();
+            game.animationId = requestAnimationFrame(loop);
+        }
+
+        // --- State Management ---
+        function changeState(newState) {
+            console.log(`State change: ${game.state} -> ${newState}`);
+            game.state = newState;
+            debugEl.innerText = `Status: ${newState}`;
+
+            document.querySelectorAll('.overlay').forEach(el => el.classList.remove('active'));
+
+            if (newState === 'INIT') {
+                document.getElementById('title-screen').classList.add('active');
+            } else if (newState === 'PLAY') {
+                // No overlay
+            } else if (newState === 'LEVELUP') {
+                document.getElementById('levelup-screen').classList.add('active');
+                showUpgrades();
+            } else if (newState === 'GAMEOVER') {
+                document.getElementById('gameover-screen').classList.add('active');
+                document.getElementById('final-score').innerText = `Score: ${game.score}`;
+            } else if (newState === 'VICTORY') {
+                document.getElementById('victory-screen').classList.add('active');
+                document.getElementById('victory-score').innerText = `Score: ${game.score}`;
+            }
+        }
+
+        function showUpgrades() {
+            const container = document.getElementById('upgrade-options');
+            container.innerHTML = '';
+            const shuffled = [...UPGRADES].sort(() => 0.5 - Math.random()).slice(0, 3);
+
+            shuffled.forEach(u => {
+                const btn = document.createElement('button');
+                btn.className = 'upgrade-btn';
+                btn.style.background = u.color;
+                btn.innerHTML = `<strong>${u.name}</strong><span>${u.desc}</span>`;
+                btn.onclick = () => {
+                    applyUpgrade(u.id);
+                    changeState('PLAY');
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        function applyUpgrade(id) {
+            if (id === 'multiball') {
+                const b = new Ball(game.paddle.pos.x, game.paddle.pos.y - 30, 12);
+                b.vel = new Vector(Math.random() * 4 - 2, -6);
+                game.balls.push(b);
+            } else if (id === 'sizeup') {
+                game.balls.forEach(b => b.radius *= 1.3);
+            } else if (id === 'powerup') {
+                game.balls.forEach(b => { b.speed *= 1.3; b.power = 2; });
+            } else if (id === 'paddleup') {
+                game.paddle.width *= 1.3;
+            } else if (id === 'beam') {
+                game.paddle.hasBeam = true;
+            }
+        }
+
+        function updateUI() {
+            document.getElementById('score-display').innerText = `Score: ${game.score}`;
+            document.getElementById('level-display').innerText = `Lv: ${game.level}`;
+        }
+
+        // --- Event Listeners for Buttons ---
+        document.getElementById('startBtn').onclick = () => {
+            initGame();
+            changeState('PLAY');
+        };
+        document.getElementById('retryBtn').onclick = () => {
+            initGame();
+            changeState('PLAY');
+        };
+        document.getElementById('victoryRetryBtn').onclick = () => {
+            initGame();
+            changeState('PLAY');
+        };
+
+        // Start Loop
+        changeState('INIT');
+        loop();
+
+    </script>
+</body>
+
+</html>
